@@ -1,6 +1,9 @@
 > [English](README.md) | **한국어**
 
-# ISOdroid UASP + BOT (듀얼 모드 USB Mass Storage / UASP 앱 및 커널 패치 가이드)
+# ISOdroid UASP + BOT (Beta) — 듀얼 모드 USB Mass Storage / UASP 앱 및 커널 패치 가이드
+
+> [!WARNING]
+> **베타(Beta) 버전 안내**: 본 앱과 커널 패치는 현재 **베타(Beta)** 단계로, 기기·커널·호스트 OS 환경에 따라 아직 자잘한 버그나 예기치 않은 동작이 발생할 수 있습니다. 커널 패치 적용 및 디스크 마운트·포맷 전 반드시 `boot.img`와 중요 데이터를 백업한 뒤 본인 책임하에 사용해 주세요.
 
 [rodrig20/ISOdroid](https://github.com/rodrig20/ISOdroid)를 기반으로, 기존 **BOT (`f_mass_storage`)** 뿐만 아니라 **UASP (`f_tcm` / USB Attached SCSI Protocol)**까지 완벽하게 지원하는 듀얼 모드 Android 앱과 **Linux 커널 UASP 활성화/패치 가이드**입니다.
 
