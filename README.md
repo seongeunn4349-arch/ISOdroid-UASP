@@ -107,7 +107,7 @@ Simply enabling the Kconfig options on Linux 4.9 mobile kernels (such as Exynos 
 - Add `WQ_HIGHPRI` to `target_completion_wq`.
 - Use a stack-allocated `struct bio_vec stack_bvec[16]` in `fd_do_rw()` for transfers ≤ 16 SG entries (4KB–64KB) to eliminate per-I/O `kcalloc`/`kfree`.
 
-### Applying the Patch
+### Applying the Patch (Linux 4.9 Kernels)
 ```bash
 cd /path/to/your/kernel
 git apply --check patches/S9_Exynos9810_UASP_fix_45.patch
@@ -116,7 +116,31 @@ git apply patches/S9_Exynos9810_UASP_fix_45.patch
 
 ---
 
-## 5. Building the App
+## 5. Kernel Version Guide (Linux 4.9 vs Modern 5.10–6.6+ GKI) & What NOT to Do
+
+### Linux 4.9 Legacy Kernels
+- The included `patches/S9_Exynos9810_UASP_fix_45.patch` is built for **Linux 4.9 (DWC3 + `f_tcm`)**.
+- On **Exynos 9810 Linux 4.9** kernels, it applies cleanly with `git apply`.
+- On **other SoC Linux 4.9** kernels (Qualcomm/MediaTek/other Exynos), `f_fs.c`, `f_tcm.c`, `tcm.h`, `target_core_file.c`, and `target_core_transport.c` are mostly identical, while `dwc3/gadget.c` may require minor manual merge depending on vendor backports.
+
+### Modern Kernels (Linux 5.4 / 5.10 / 5.15 / 6.1 / 6.6+ GKI)
+- **Do NOT blindly `git apply` the 4.9 patch on 5.10–6.6+ kernels** — line numbers and DWC3 internal state machines have changed significantly.
+- **Good news**: Most bugs we had to fix in Linux 4.9 (`f_fs.c` descriptor pointer bug, `f_tcm.c` `tcm_get_alt` & SCSI opcodes, `dwc3` Bulk Stream `LST`/`XFER_COMPLETE`/link wakeup) are **already fixed upstream** in Linux 5.10+.
+- On modern kernels, enabling the **Kconfig options in Section 3** (`=y` or `=m`) is usually enough to get UASP working right away. Optionally check:
+  - SoC glue code (`dwc3-*.c`) does not disable bulk streams (`stream_capable`).
+  - `f_tcm.c`: `bMaxBurst = 15` and SuperSpeed `ep_cmd` pipelining in `uasp_cmd_complete()` for higher throughput.
+- **`ISOdroid_UASP.apk` itself is kernel-version agnostic** and works across Linux 4.9 through 6.6+ GKI.
+
+### What NOT to Do (Especially on Modern / GKI Kernels)
+1. **Do NOT force-apply Linux 4.9 DWC3 workarounds onto Linux 5.10–6.6+**: Modern `dwc3` already handles `DWC3_EP_END_TRANSFER_PENDING` and stream transitions properly; pasting 4.9 `stream_timer` / `ENDTRANSFER` workarounds can break the modern DWC3 state machine.
+2. **Do NOT break KMI (Kernel Module Interface) ABI on GKI kernels**: Avoid adding custom fields to core structs (e.g., `struct dwc3_ep`, `struct usbg_cmd`) on GKI kernels where vendor `.ko` modules depend on strict struct layouts.
+3. **Do NOT enable `is_nonrot=1` on `fileio_0` backstores**: Advertising SSD/TRIM/UNMAP on `TCM_FILEIO` can trigger Windows Format compatibility issues.
+4. **Do NOT bind UASP under vendor-specific VID/PIDs (e.g., Samsung `0x04e8`)**: Vendor Windows drivers (such as `ssudbus2.sys`) can intercept UASP descriptors and cause BSOD. Keep standard Linux Foundation `0x1d6b:0x0104` (`bcdUSB=0x0310`).
+5. **Do NOT pass Android 11+ FUSE paths (`/sdcard/...`) directly to `fileio_0`**: Always resolve to `/data/media/0/...` (handled automatically by `ISOdroid_UASP.apk`).
+
+---
+
+## 6. Building the App
 
 ```bash
 ./gradlew assembleDebug

@@ -108,7 +108,7 @@ Linux 4.9 기반 모바일 커널(특히 Exynos 9810 DWC3)은 위 Kconfig만 켜
 - `target_completion_wq`에 `WQ_HIGHPRI` 플래그 추가
 - `fd_do_rw()`에서 16 SG 이하(4KB~64KB) I/O 시 `kcalloc`/`kfree` 대신 스택 `struct bio_vec stack_bvec[16]` 사용
 
-### 패치 적용 예시
+### 패치 적용 예시 (Linux 4.9 커널)
 ```bash
 cd /path/to/your/kernel
 git apply --check patches/S9_Exynos9810_UASP_fix_45.patch
@@ -117,7 +117,31 @@ git apply patches/S9_Exynos9810_UASP_fix_45.patch
 
 ---
 
-## 5. 빌드 방법 (앱)
+## 5. 커널 버전별 호환성 (Linux 4.9 vs 최신 5.10~6.6+ GKI) 및 주의사항
+
+### Linux 4.9 구형 커널
+- 포함된 `patches/S9_Exynos9810_UASP_fix_45.patch`는 **Linux 4.9 (DWC3 + `f_tcm`)** 기준으로 작성되었습니다.
+- **Exynos 9810 Linux 4.9** 커널에서는 `git apply`로 그대로 적용됩니다.
+- **다른 SoC의 Linux 4.9** 커널(Qualcomm / MediaTek / 기타 Exynos)에서는 `f_fs.c`, `f_tcm.c`, `tcm.h`, `target_core_file.c`, `target_core_transport.c`는 대부분 그대로 호환되며, `dwc3/gadget.c`만 벤더 백포트 차이에 따라 일부 수동 병합이 필요할 수 있습니다.
+
+### 최신 커널 (Linux 5.4 / 5.10 / 5.15 / 6.1 / 6.6+ GKI)
+- **4.9용 `.patch` 파일을 최신 커널(5.10~6.6+)에 그대로 `git apply`하지 마세요.** 코드 구조와 DWC3 내부 상태 머신이 크게 달라 충돌이 납니다.
+- **오히려 최신 커널이 훨씬 간편합니다**: 4.9에서 수동 패치해야 했던 버그들(`f_fs.c` 포인터 버그, `f_tcm.c` `tcm_get_alt` 및 SCSI opcode, `dwc3` Bulk Stream `LST`/`XFER_COMPLETE`/링크 웨이크업 등)은 **Linux 5.10+ 업스트림에 이미 대부분 수정되어 있습니다.**
+- 따라서 최신 커널에서는 **3번 항목의 Kconfig 옵션(`=y` 또는 `=m`)만 켜도 대부분 바로 UASP가 동작**합니다. 추가로 확인할 부분은 아래 두 가지뿐입니다:
+  - SoC 글루 코드(`dwc3-*.c`)가 벌크 스트림(`stream_capable`)을 강제로 막지 않는지 확인
+  - 속도 최적화가 필요하면 `f_tcm.c`의 `bMaxBurst = 15` 및 `uasp_cmd_complete()` SuperSpeed 파이프라이닝 확인
+- **`ISOdroid_UASP.apk` 앱 자체는 커널 버전과 무관**하게 Linux 4.9 ~ 6.6+ GKI까지 그대로 호환됩니다.
+
+### 절대 하면 안 되는 것 (특히 최신 / GKI 커널)
+1. **Linux 4.9용 DWC3 워크어라운드를 최신 커널(5.10~6.6+)에 강제 적용하지 않기**: 최신 `dwc3`는 `DWC3_EP_END_TRANSFER_PENDING`과 스트림 전환을 자체 처리하므로, 4.9용 `stream_timer` / `ENDTRANSFER` 코드를 덮어씌우면 오히려 최신 DWC3 상태 머신이 망가집니다.
+2. **GKI 커널에서 KMI(ABI)를 깨는 구조체 수정하지 않기**: GKI 커널에서는 벤더 `.ko` 모듈이 구조체 레이아웃에 의존하므로 `struct dwc3_ep`, `struct usbg_cmd` 등에 임의 필드를 추가하지 말고 가급적 Kconfig/모듈 수준으로 유지하세요.
+3. **`fileio_0` 백스토어에 `is_nonrot=1` 함부로 켜지 않기**: Windows가 SSD(TRIM/UNMAP 지원)로 오인해 포맷 중 호환성 문제를 유발할 수 있습니다.
+4. **제조사 전용 VID/PID(예: 삼성 `0x04e8`)로 UASP 바인딩하지 않기**: Windows에서 제조사 USB 드라이버(`ssudbus2.sys` 등)가 UASP 디스크립터를 가로채 BSOD를 유발합니다. 표준 `0x1d6b:0x0104` (`bcdUSB=0x0310`)을 유지하세요.
+5. **Android 11+ FUSE 경로(`/sdcard/...`)를 커널 `fileio_0`에 직접 넘기지 않기**: 반드시 `/data/media/0/...` 실제 경로로 변환해서 넘겨야 합니다 (`ISOdroid_UASP.apk`는 자동 처리됨).
+
+---
+
+## 6. 빌드 방법 (앱)
 
 ```bash
 ./gradlew assembleDebug
