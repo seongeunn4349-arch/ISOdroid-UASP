@@ -1,9 +1,9 @@
 > **English** | [한국어](README.ko.md)
 
-# ISOdroid UASP + BOT (Beta) — Dual-Mode USB Mass Storage / UASP App & Kernel Patching Guide
+# ISOdroid UASP + BOT (Stable) — Dual-Mode USB Mass Storage / UASP App & Kernel Patching Guide
 
-> [!WARNING]
-> **Beta Release**: This app and kernel patch are currently in **Beta** and may still contain minor bugs or unexpected behavior depending on your device, kernel, or host OS. Always back up your `boot.img` and important data before applying kernel patches or mounting/formatting disk images. Use at your own risk.
+> [!NOTE]
+> **Stable Release (`v1.1.0`)**: Verified on Galaxy S9 (`starlte`, Linux 4.9 `#45`, Android 17 / API 37) across **all 6 disk formats**, **16 simultaneous LUNs** in both BOT & UASP modes, Windows quick format, and automatic ADB recovery with zero storage warnings. Please back up your `boot.img` before applying kernel patches.
 
 Based on [rodrig20/ISOdroid](https://github.com/rodrig20/ISOdroid), this repository provides a dual-mode Android app supporting both **BOT (`f_mass_storage`)** and **UASP (`f_tcm` / USB Attached SCSI Protocol)**, along with a complete **Linux kernel UASP enablement & patching guide**.
 
