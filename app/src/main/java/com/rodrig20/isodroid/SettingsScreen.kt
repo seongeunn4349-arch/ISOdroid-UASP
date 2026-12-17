@@ -165,10 +165,13 @@ fun SettingsScreen(
             PreferenceRow(
                 icon = Icons.Default.Usb,
                 title = "USB transport",
-                summary = SettingsRepository.usbTransportLabel(usbTransportMode),
-                onClick = {
-                    dialogTransport = usbTransportMode
-                    showTransportDialog = true
+                summary = if (isAppEnabled) "Disable the USB gadget to change (${SettingsRepository.usbTransportLabel(usbTransportMode)})"
+                else SettingsRepository.usbTransportLabel(usbTransportMode),
+                onClick = if (isAppEnabled) null else {
+                    {
+                        dialogTransport = usbTransportMode
+                        showTransportDialog = true
+                    }
                 }
             )
             Divider()

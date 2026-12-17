@@ -25,6 +25,8 @@ fi
 
 if uasp_link_present; then
     TRANSPORT_MODE="uasp"
+elif [ -L "$CONFIG_PATH/$FUNC_NAME" ] || [ -L "$CONFIG_PATH/mass_storage.0" ]; then
+    TRANSPORT_MODE="bot"
 fi
 
 if [ -n "$ACTUAL_FILE_PATH" ]; then

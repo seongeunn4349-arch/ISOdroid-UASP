@@ -16,15 +16,41 @@
 
 ---
 
-## 2. 앱 주요 기능 (`ISOdroid_UASP.apk`)
+## 2. 앱 주요 기능 및 지원 포맷 (`ISOdroid_UASP.apk`)
 
 - **ISOdroid 원본과 동일한 UI / 설정 구조**
 - **듀얼 전송 모드 (`설정 → USB → USB transport`)**:
   - **BOT (`f_mass_storage`, 기본값)**: 대부분의 AOSP 커널에서 바로 동작, Linux 4.9에서 최고 속도(~410 MB/s R / ~225 MB/s W) 및 BIOS/UEFI ISO 부팅 호환
   - **UASP (`f_tcm`)**: `UASP buffered I/O` (`fd_buffered_io=1`) 및 `UASP write cache` (`emulate_write_cache=1`) 스위치 지원
-- **6종 디스크 이미지 생성 및 자동 포맷**: `exFAT`, `FAT32`, `NTFS`, `ext4`, `F2FS`, `RAW`
 - **Android 17+ FUSE 경로 자동 변환**: `/sdcard/...` → `/data/media/0/...` (커널 `TCM_FILEIO` 및 `mkfs.*` 오류 방지)
 - **Windows `ssudbus2.sys` BSOD 회피**: Samsung VID(`0x04e8`) 대신 Linux Foundation VID/PID(`0x1d6b:0x0104`, `bcdUSB=0x0310`) 사용
+
+### 지원 디스크 이미지 포맷 (6종 전수 검증 완료)
+
+| 포맷 | 기기 내 사용 도구 | Windows 탐색기 | Linux / macOS | 비고 |
+| :--- | :--- | :---: | :---: | :--- |
+| **exFAT** (`exfat`) | `mkfs.exfat` | 바로 인식 | 바로 인식 | 4GB 이상 대용량 파일 및 범용 추천 |
+| **FAT32** (`vfat32`) | `newfs_msdos` / `mkfs.vfat` | 바로 인식 | 바로 인식 | UEFI / BIOS 부팅 및 최고 호환성 |
+| **NTFS** (`ntfs`) | `mkfs.ntfs` (`-F -f`) | 바로 인식 | 읽기/쓰기 | Windows 기본 파일시스템 |
+| **ext4** (`ext4`) | `mkfs.ext4` / `mke2fs` | 디스크 관리 / WSL | 바로 인식 | Linux 기본 파일시스템 |
+| **F2FS** (`f2fs`) | `make_f2fs` / `mkfs.f2fs` | 디스크 관리 / WSL | 바로 인식 | 플래시 친화적 Linux / Android 파일시스템 |
+| **RAW** (`none`) | `truncate` | 포맷 팝업 표시 | 직접 파티션 | 미포맷 빈 디스크 이미지 |
+
+---
+
+## 변경 이력 및 버그 수정 내역
+
+### `v1.1-beta`
+- **F2FS 도구 미감지 버그 수정 (`probe_fs_tools.sh`)**: LineageOS/AOSP의 `make_f2fs` 바이너리를 함께 감지하도록 수정해 설정 화면에서 F2FS가 미지원으로 뜨던 문제 해결.
+- **가젯 OFF 시 ADB 자동 복구 수정 (`turn_off_gadget.sh`)**: `adb` 설정을 덮어쓰던 `svc usb setFunctions mtp` 호출을 제거해, BOT/UASP 모두 토글 OFF 시 케이블 재연결 없이 ADB 자동 복구.
+- **BOT 모드 삼성 복합 링크 충돌 수정 (`turn_on_gadget.sh`)**: BOT 모드에서도 기존 제조사 복합 링크를 정리하도록 수정.
+- **UASP 강제 추출 보강 (`force_eject_item.sh`)**: `tpgt_1` 비활성화 + 1초 대기 후 LUN 정리하도록 `eject_item.sh`와 통일.
+- **전송 모드 불일치 방지 (`SettingsScreen.kt`, `mount_item.sh`)**: 가젯이 켜진 동안 `USB transport` 변경 잠금 및 `mount_item.sh`에서 활성 BOT/UASP 링크 자동 감지 추가.
+- **Android 17+ FUSE 경로 검증 일관화 (`validate_path.sh`)**: `/sdcard/*`, `/storage/emulated/0/*` → `/data/media/0/*` 변환 추가.
+- **실기기 자동화 검증 완료**: 갤럭시 S9 (`#45` 커널)에서 BOT + UASP 전체 마운트/추출/ADB 자동복구 사이클 통과, Windows 스토리지 경고 0건 확인.
+
+### `v1.0-beta`
+- `ISOdroid-UASP` 듀얼 모드 앱 및 Linux 4.9 DWC3/`f_tcm` 커널 패치 가이드 최초 베타 배포.
 
 ---
 

@@ -43,39 +43,32 @@ if [ -d "$CONFIG_ROOT/usb_gadget/g2" ]; then
     rmdir "$CONFIG_ROOT/usb_gadget/g2/functions" "$CONFIG_ROOT/usb_gadget/g2/configs/b.1" "$CONFIG_ROOT/usb_gadget/g2/configs" "$CONFIG_ROOT/usb_gadget/g2/strings/0x409" "$CONFIG_ROOT/usb_gadget/g2/strings" "$CONFIG_ROOT/usb_gadget/g2" 2>/dev/null || true
 fi
 
+# Clear all gadget links cleanly before handing back to Android init
+for l in "$CONFIG_PATH"/*; do
+    [ -L "$l" ] && rm -f "$l" 2>/dev/null || true
+done
+
 RESTORE_CFG=$(getprop persist.sys.usb.config 2>/dev/null | tr -d '[:space:]')
-if [ -z "$RESTORE_CFG" ] || [ "$RESTORE_CFG" = "none" ]; then
-    RESTORE_CFG="mtp,adb"
+if [ -z "$RESTORE_CFG" ] || [ "$RESTORE_CFG" = "none" ] || [ "$RESTORE_CFG" = "uas_test" ]; then
+    RESTORE_CFG="adb"
 fi
 
-setprop sys.usb.config uas_test 2>/dev/null || true
-sleep 0.3 2>/dev/null || sleep 1
-
-# Pre-link mtp and ffs.adb BEFORE init runs 'write .../UDC' so init never hits -EINVAL (-22)
+# Re-link functions matching Samsung/AOSP configfs naming before binding UDC
 MTP_FUNC=$(ls -1d "$G_DIR/functions"/mtp* 2>/dev/null | head -n1)
 ADB_FUNC="$G_DIR/functions/ffs.adb"
 case "$RESTORE_CFG" in
     *mtp*)
-        [ -n "$MTP_FUNC" ] && [ -d "$MTP_FUNC" ] && [ ! -e "$CONFIG_PATH/f1" ] && ln -s "$MTP_FUNC" "$CONFIG_PATH/f1" 2>/dev/null || true
+        [ -n "$MTP_FUNC" ] && [ -d "$MTP_FUNC" ] && ln -s "$MTP_FUNC" "$CONFIG_PATH/$(basename "$MTP_FUNC")" 2>/dev/null || true
         ;;
 esac
 case "$RESTORE_CFG" in
     *adb*)
-        [ -d "$ADB_FUNC" ] && [ ! -e "$CONFIG_PATH/f2" ] && ln -s "$ADB_FUNC" "$CONFIG_PATH/f2" 2>/dev/null || true
-        setprop ctl.restart adbd 2>/dev/null || true
-        # Wait briefly for adbd to open ffs ep0 (sys.usb.ffs.ready=1)
-        i=0
-        while [ $i -lt 20 ]; do
-            [ "$(getprop sys.usb.ffs.ready 2>/dev/null)" = "1" ] && break
-            sleep 0.1 2>/dev/null || sleep 1
-            i=$((i + 1))
-        done
+        [ -d "$ADB_FUNC" ] && ln -s "$ADB_FUNC" "$CONFIG_PATH/ffs.adb" 2>/dev/null || true
         ;;
 esac
 
 setprop sys.usb.config "$RESTORE_CFG" 2>/dev/null || true
-svc usb setFunctions mtp 2>/dev/null || true
-sleep 0.8 2>/dev/null || sleep 1
+sleep 1
 
 if gadget_is_unbound; then
     bind_gadget >/dev/null 2>&1 || true

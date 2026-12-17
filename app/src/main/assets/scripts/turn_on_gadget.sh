@@ -39,14 +39,7 @@ fi
 # composite links so Windows loads native uaspstor.sys instead of ssudbus2.sys.
 for l in "$CONFIG_PATH"/*; do
     if [ -L "$l" ]; then
-        T=$(readlink "$l" 2>/dev/null)
-        if [ "$TRANSPORT_MODE" = "uasp" ]; then
-            rm "$l" 2>/dev/null || true
-        else
-            case "$T" in
-                *mass_storage*|*tcm*) rm "$l" 2>/dev/null || true ;;
-            esac
-        fi
+        rm "$l" 2>/dev/null || true
     fi
 done
 rm -f "$CONFIG_PATH/f100" 2>/dev/null || true

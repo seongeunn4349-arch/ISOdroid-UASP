@@ -16,15 +16,41 @@ Based on [rodrig20/ISOdroid](https://github.com/rodrig20/ISOdroid), this reposit
 
 ---
 
-## 2. App Features (`ISOdroid_UASP.apk`)
+## 2. App Features & Supported Formats (`ISOdroid_UASP.apk`)
 
 - **Identical UI & settings layout to upstream ISOdroid**
 - **Dual USB Transport Mode (`Settings → USB → USB transport`)**:
   - **BOT (`f_mass_storage`, Default)**: Works on almost any rooted AOSP kernel; achieves peak speed on Linux 4.9 (~410 MB/s Read / ~225 MB/s Write) and full BIOS/UEFI ISO boot compatibility.
   - **UASP (`f_tcm`)**: Includes `UASP buffered I/O` (`fd_buffered_io=1`) and `UASP write cache` (`emulate_write_cache=1`) toggles.
-- **6 Disk Image Formats**: `exFAT`, `FAT32`, `NTFS`, `ext4`, `F2FS`, `RAW`
 - **Android 17+ FUSE Path Translation**: Automatically maps `/sdcard/...` and `/storage/emulated/0/...` → `/data/media/0/...`
 - **Windows `ssudbus2.sys` BSOD Avoidance**: Uses Linux Foundation VID/PID (`0x1d6b:0x0104`, `bcdUSB=0x0310`) instead of Samsung `0x04e8` so Windows loads native `UASPStor.sys` / `USBSTOR.sys`.
+
+### Supported Disk Image Formats (Verified 6/6)
+
+| Format | Device Tool | Windows Explorer | Linux / macOS | Notes |
+| :--- | :--- | :---: | :---: | :--- |
+| **exFAT** (`exfat`) | `mkfs.exfat` | Direct mount | Direct mount | Best for >4GB files & cross-platform |
+| **FAT32** (`vfat32`) | `newfs_msdos` / `mkfs.vfat` | Direct mount | Direct mount | Best for UEFI / BIOS boot |
+| **NTFS** (`ntfs`) | `mkfs.ntfs` (`-F -f`) | Direct mount | Read/Write | Native Windows filesystem |
+| **ext4** (`ext4`) | `mkfs.ext4` / `mke2fs` | Disk Mgmt / WSL | Direct mount | Native Linux filesystem |
+| **F2FS** (`f2fs`) | `make_f2fs` / `mkfs.f2fs` | Disk Mgmt / WSL | Direct mount | Flash-friendly Linux / Android filesystem |
+| **RAW** (`none`) | `truncate` | Prompt to format | Partition manually | Unformatted blank disk image |
+
+---
+
+## Changelog & Bug Fixes
+
+### `v1.1-beta`
+- **Fixed F2FS detection (`probe_fs_tools.sh`)**: Added `make_f2fs` check alongside `mkfs.f2fs` so F2FS is properly detected on LineageOS/AOSP devices.
+- **Fixed ADB auto-recovery (`turn_off_gadget.sh`)**: Removed `svc usb setFunctions mtp` clobbering `adb`; turning off the USB gadget now restores ADB automatically without replugging the USB cable.
+- **Fixed BOT composite link conflict (`turn_on_gadget.sh`)**: Clears stale vendor composite links in BOT mode as well as UASP mode.
+- **Fixed UASP force-eject (`force_eject_item.sh`)**: Properly disables `tpgt_1` and waits 1s before cleaning up LUNs.
+- **Fixed transport mode mismatch (`SettingsScreen.kt`, `mount_item.sh`)**: Locks `USB transport` while the gadget is active and auto-detects the active BOT/UASP link in `mount_item.sh`.
+- **Fixed Android 17+ FUSE path validation (`validate_path.sh`)**: Maps `/sdcard/*` and `/storage/emulated/0/*` to `/data/media/0/*`.
+- **Verified**: Passed full E2E BOT + UASP mount/eject/ADB-recovery cycle on Galaxy S9 (`#45` kernel) with zero Windows storage warnings.
+
+### `v1.0-beta`
+- Initial Beta release of `ISOdroid-UASP` dual-mode app and Linux 4.9 DWC3/`f_tcm` kernel patching guide.
 
 ---
 

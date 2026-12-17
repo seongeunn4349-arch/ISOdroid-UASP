@@ -11,6 +11,12 @@ fi
 
 TEST_PATH="$1"
 EXPECTED_TYPE="$2"
+case "$TEST_PATH" in
+    /sdcard/*) TEST_PATH="/data/media/0/${TEST_PATH#/sdcard/}" ;;
+    /sdcard) TEST_PATH="/data/media/0" ;;
+    /storage/emulated/0/*) TEST_PATH="/data/media/0/${TEST_PATH#/storage/emulated/0/}" ;;
+    /storage/emulated/0) TEST_PATH="/data/media/0" ;;
+esac
 
 if [ -d "$TEST_PATH" ]; then
     if [ "$EXPECTED_TYPE" = "dir" ]; then

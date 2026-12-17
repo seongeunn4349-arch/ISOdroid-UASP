@@ -16,10 +16,11 @@ if ! gadget_is_bound; then
 fi
 
 if uasp_link_present || [ -d "$TPG_DIR/lun/lun_$CLEAN_ID" ]; then
-    OLD_STATE=$(udc_state)
     unbind_gadget
-    poll_until_success 5 udc_state_changed_from "$OLD_STATE" || true
+    echo 0 > "$TPG_DIR/enable" 2>/dev/null || true
+    sleep 1
     uasp_cleanup_lun "$CLEAN_ID"
+    echo 1 > "$TPG_DIR/enable" 2>/dev/null || true
     bind_gadget >/dev/null 2>&1 || true
     echo "Success:$CLEAN_ID"
     exit 0

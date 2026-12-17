@@ -51,7 +51,7 @@ else
     OUT="$OUT ext4=0:no-tool"
 fi
 # f2fs: block device needed.
-if [ -n "$(resolve_tool mkfs.f2fs)" ]; then
+if [ -n "$(resolve_tool mkfs.f2fs)" ] || [ -n "$(resolve_tool make_f2fs)" ]; then
     if loop_available; then
         OUT="$OUT f2fs=1"
     else
