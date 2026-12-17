@@ -1,0 +1,575 @@
+package com.rodrig20.isodroid.manager
+
+import android.content.Context
+import android.os.SystemClock
+import com.rodrig20.isodroid.data.SettingsRepository
+import com.rodrig20.isodroid.util.IsoLog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.InternalSerializationApi
+import java.io.BufferedReader
+import java.io.DataOutputStream
+import java.io.InputStreamReader
+import java.util.zip.CRC32
+
+/** Escape a value so it stays one literal shell argument. */
+private fun shellQuote(value: String): String =
+    "'" + value.replace("'", "'\"'\"'") + "'"
+
+/**
+ * Root manager class that handles all operations requiring root access
+ * Manages USB gadget configuration, mounting/ejecting items, and checking root status
+ */
+class RootManager(context: Context) {
+    private val appContext = context.applicationContext
+
+    // Tracks whether the device has root access
+    var isRooted: Boolean = false
+        private set
+
+    // State flow for tracking whether the app is enabled
+    private val _isAppEnabled = MutableStateFlow(false)
+    val isAppEnabledFlow: StateFlow<Boolean> = _isAppEnabled
+
+    private val _isChargingSuspended = MutableStateFlow(false)
+    val isChargingSuspendedFlow: StateFlow<Boolean> = _isChargingSuspended
+
+    // False when the kernel exposes no known charging-control node.
+    private val _isChargingSupported = MutableStateFlow(true)
+    val isChargingSupportedFlow: StateFlow<Boolean> = _isChargingSupported
+
+    // Default value for maximum number of devices
+    private var maxDevicesValue: Int = 1
+    // Provider function to get the current maximum devices setting
+    private var maxDevicesProvider: (() -> Int)? = null
+
+    /**
+     * Sets a provider function for getting the maximum devices value
+     * @param provider Function that returns the current maximum devices setting
+     */
+    fun setMaxDevicesProvider(provider: () -> Int) {
+        maxDevicesProvider = provider
+    }
+
+    /**
+     * Gets the current maximum devices value
+     * Uses the provider function if available, otherwise returns the default value
+     * @return Current maximum devices value
+     */
+    private fun getMaxDevices(): Int {
+        return maxDevicesProvider?.invoke() ?: maxDevicesValue
+    }
+
+    /**
+     * Checks if the device has root access and updates the isRooted property
+     */
+    suspend fun checkRoot() {
+        isRooted = isRooted()
+    }
+
+    /**
+     * Initializes the app state by checking if the USB gadget is currently configured
+     * Updates the isAppEnabled flow based on the check result
+     */
+    suspend fun initializeAppState() {
+        val result = runScriptAsRoot("check_gadget_status.sh")
+        // Update the app enabled state based on the command output
+        _isAppEnabled.value = result.trim().equals("true", ignoreCase = true)
+        IsoLog.i("state probe: gadget status=${result.trim()} rooted=$isRooted maxDevices=${getMaxDevices()}")
+    }
+
+    /**
+     * Turns on the USB gadget app by configuring the USB gadget system
+     * Creates the necessary configuration and enables the gadget.
+     * The script verifies the bind stuck; the flow is only set on success
+     * so the UI toggle never shows a phantom "on" state.
+     * @return "Success" or "Error: ..." for UI feedback
+     */
+    suspend fun turnOnApp(): String {
+        if (!isRooted) return "Error: Device is not rooted"
+        val maxDevices = getMaxDevices()
+        // USB identity shown to the host (empty fields keep Android defaults).
+        val settingsRepo = SettingsRepository(appContext)
+        val identity = settingsRepo.usbIdentityFlow.first()
+        val transportMode = settingsRepo.usbTransportModeFlow.first()
+
+        // Scripts print a single trailing status line ("Success..." / "Error: ..."); parse the last non-blank line.
+        val result = resultLine(
+            runScriptAsRoot(
+                "turn_on_gadget.sh",
+                listOf(
+                    maxDevices.toString(),
+                    identity.manufacturer,
+                    identity.product,
+                    identity.serial,
+                    transportMode
+                )
+            )
+        )
+        if (result.startsWith("Success")) {
+            _isAppEnabled.value = true
+            // "Success" or "Success:waiting-host" (bound, host not enumerated yet).
+            IsoLog.i("turnOnApp: -> $result")
+            return result
+        }
+        // A transient HAL rebind may have settled in our favour; do one read-only re-check before giving up.
+        delay(1000)
+        val lateCheck = resultLine(runScriptAsRoot("check_gadget_status.sh"))
+        IsoLog.w("turnOnApp: script reported ($result); late re-check=$lateCheck")
+        if (lateCheck.equals("true", ignoreCase = true)) {
+            _isAppEnabled.value = true
+            IsoLog.i("turnOnApp: recovered -> Success, ${linkStatus()}")
+            return "Success"
+        }
+        _isAppEnabled.value = false
+        IsoLog.e("turnOnApp: failed -> ${result.ifBlank { "Error: Could not enable USB gadget" }}, ${linkStatus()}")
+        return result.ifBlank { "Error: Could not enable USB gadget" }
+    }
+
+    /**
+     * Turns off the USB gadget app by disabling the USB gadget system
+     * Cleans up the configuration and resets to default USB mode
+     * @return "Success" or "Error: ..." for UI feedback
+     */
+    @OptIn(InternalSerializationApi::class)
+    suspend fun turnOffApp(): String {
+        if (!isRooted) return "Error: Device is not rooted"
+        val result = resultLine(runScriptAsRoot("turn_off_gadget.sh"))
+        // Always reflect off locally; report script errors to the UI.
+        _isAppEnabled.value = false
+        IsoLog.i("turnOffApp: -> ${result.ifBlank { "Success" }}")
+        return result.ifBlank { "Success" }
+    }
+
+    /**
+     * Extracts the trailing status line from a script's merged stdout+stderr.
+     * Every script prints its result ("Success..." / "Error: ..." / "true" /
+     * "false" / "VALID_...") as the last non-blank line.
+     */
+    fun resultLine(output: String): String =
+        output.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.lastOrNull() ?: ""
+
+    /**
+     * Mounts a file (ISO or disk image) to a LUN for USB mass storage
+     * @param filePath Path to the file to mount
+     * @param displayName Display name for the mounted device (defaults to empty string)
+     * @param mode Mode of the item - either "ISO" or "Disk" (defaults to "ISO")
+     * @return Result string indicating success or error
+     */
+    suspend fun mountItem(
+        filePath: String,
+        displayName: String = "",
+        mode: String = "ISO",
+        readOnly: Boolean? = null, // Null = derive from mode (Disk rw, else ro)
+        cdrom: Boolean = false,
+        imagePath: String? = null // Fixed Disk image path (display renames never touch the file)
+    ): String {
+        if (!isRooted) return "Error: Device is not rooted"
+
+        // Display names are quoted by shellQuote inside runScriptAsRoot;
+        // escaping here too would double-quote any apostrophe.
+        // Disk images live at a fixed path from creation time; display
+        // renames must not move them, so prefer the stored path.
+        val actualFilePath = if (mode.equals("Disk", ignoreCase = true)) {
+            imagePath?.takeIf { it.isNotBlank() } ?: "$filePath/$displayName.img"
+        } else {
+            filePath
+        }
+        val maxDevices = getMaxDevices()
+        val roArg = when (readOnly) {
+            true -> "1"
+            false -> "0"
+            null -> ""
+        }
+        val cdromArg = if (cdrom) "1" else "0"
+
+        val sr = SettingsRepository(appContext)
+        val bufferedIo = if (sr.uaspBufferedIoFlow.first()) "1" else "0"
+        val writeCache = if (sr.uaspWriteCacheFlow.first()) "1" else "0"
+        val transportMode = sr.usbTransportModeFlow.first()
+        val result = resultLine(runScriptAsRoot("mount_item.sh", listOf(filePath, displayName, mode, actualFilePath, (maxDevices - 1).toString(), roArg, cdromArg, transportMode, bufferedIo, writeCache)))
+        IsoLog.i("mount: mode=$mode cdrom=$cdrom ro=${roArg.ifEmpty { "auto" }} -> $result")
+        return result
+    }
+
+    /**
+     * Creates a disk image file in the specified folder with the given size
+     * @param folderPath Path to the folder where the image will be created
+     * @param diskName Name of the disk (without extension)
+     * @param sizeGB Size of the disk in gigabytes
+     * @return Result string indicating success or error
+     */
+    suspend fun createDiskImage(
+        folderPath: String,
+        diskName: String,
+        sizeGB: Double,
+        formatOverride: String? = null // Null = read from settings
+    ): String {
+        if (!isRooted) return "Error: Device is not rooted"
+        if (folderPath.isEmpty()) return "Error: Folder path is empty"
+        if (sizeGB <= 0) return "Error: Disk size must be greater than 0"
+
+        // Convert size from GB to bytes
+        val sizeInBytes = (sizeGB * 1000 * 1000 * 1000).toLong()
+        val format = formatOverride
+            ?: SettingsRepository(appContext).diskFormatFlow.first()
+
+        return resultLine(
+            runScriptAsRoot(
+                "create_disk_image.sh",
+                listOf(folderPath, diskName, sizeInBytes.toString(), format)
+            )
+        )
+    }
+
+    /**
+     * Ejects a mounted item by clearing its file path from the LUN
+     * @param lunId ID of the LUN to eject
+     * @return Result string indicating success or error
+     */
+    suspend fun ejectItem(lunId: String): String {
+        if (!isRooted) return "Error: Device is not rooted"
+        val cleanLunId = lunId.trim()
+
+        val result = resultLine(runScriptAsRoot("eject_item.sh", listOf(cleanLunId)))
+        IsoLog.i("eject: lun=$cleanLunId -> $result")
+        return result
+    }
+
+    /**
+     * Force-ejects one LUN via the kernel's forced_eject node, bypassing the
+     * host's PREVENT-ALLOW MEDIUM REMOVAL lock. Per-LUN: other LUNs keep
+     * serving. Like yanking a pen without safe-remove, host-cached writes
+     * for THIS lun may be lost.
+     * @param lunId ID of the LUN to force-eject
+     * @return Result string indicating success or error
+     */
+    suspend fun forceEjectItem(lunId: String): String {
+        if (!isRooted) return "Error: Device is not rooted"
+        val cleanLunId = lunId.trim()
+
+        val result = resultLine(runScriptAsRoot("force_eject_item.sh", listOf(cleanLunId)))
+        IsoLog.i("forceEject: lun=$cleanLunId -> $result")
+        return result
+    }
+
+    /**
+     * Probes the kernel's max LUN count via a throwaway unlinked function
+     * instance. No UDC touch, no host-visible change; safe anytime.
+     * @return "Success:<max>" or "Error: ..." for UI feedback
+     */
+    suspend fun probeMaxLuns(): String {
+        if (!isRooted) return "Error: Device is not rooted"
+
+        val transportMode = SettingsRepository(appContext).usbTransportModeFlow.first()
+        val result = resultLine(runScriptAsRoot("probe_max_luns.sh", listOf(transportMode)))
+        IsoLog.i("probeMaxLuns: -> $result")
+        return result
+    }
+
+    /**
+     * Deletes a file or image from storage as root.
+     * For Disk-mode items pass the full image path (folder/name.img);
+     * only the file is removed, never its parent folder.
+     * @param path Absolute path of the file to delete
+     * @return "Success" or "Error: ..." for UI feedback
+     */
+    suspend fun deleteFile(path: String): String {
+        if (!isRooted) return "Error: Device is not rooted"
+        if (path.isBlank()) return "Error: Empty path"
+        val quoted = shellQuote(path)
+        val result = runAsRootForChecking(
+            listOf(
+                "rm -f $quoted",
+                "if [ -e $quoted ]; then echo FAILED; else echo DELETED; fi"
+            )
+        )
+        return if (result.trim() == "DELETED") {
+            IsoLog.i("deleteFile: $path -> deleted")
+            "Success"
+        } else {
+            IsoLog.w("deleteFile: $path -> failed (raw=$result)")
+            "Error: Could not delete file"
+        }
+    }
+
+    /**
+     * Probes which disk image formats this kernel can create (tool layer).
+     * Read-only: creates nothing.
+     * @return "Success:<fmt>=<0|1>[:reason] ..." or "Error: ..." for UI feedback
+     */
+    suspend fun probeFsTools(): String {
+        if (!isRooted) return "Error: Device is not rooted"
+
+        val result = resultLine(runScriptAsRoot("probe_fs_tools.sh"))
+        IsoLog.i("probeFsTools: -> $result")
+        return result
+    }
+
+    /**
+     * Checks if the device has root access by running a simple command with su
+     * @return True if the device is rooted, false otherwise
+     */
+    private suspend fun isRooted(): Boolean = withContext(Dispatchers.IO) {
+        return@withContext try {
+            val process = Runtime.getRuntime().exec(arrayOf("su", "-c", "id"))
+            val exitCode = process.waitFor()
+            exitCode == 0
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Executes shell commands as root user for checking purposes
+     * Used to validate file paths and other checks
+     * @param commands List of commands to execute
+     * @return The last line of output from the executed commands
+     */
+    suspend fun runAsRootForChecking(commands: List<String>): String = withContext(Dispatchers.IO) {
+        var lastLine = ""
+        try {
+            val process = Runtime.getRuntime().exec("su")
+            val os = DataOutputStream(process.outputStream)
+            val reader = BufferedReader(InputStreamReader(process.inputStream))
+
+            for (command in commands) {
+                os.writeBytes("$command\n")
+            }
+            os.writeBytes("exit\n")
+            os.flush()
+            os.close()
+
+            var line: String?
+            while (reader.readLine().also { line = it } != null) {
+                lastLine = line!!
+            }
+            process.waitFor()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        lastLine
+    }
+
+    /**
+     * Validates if a path exists and is of the correct type based on the selected mode
+     * @param path The file or directory path to validate
+     * @param selectedMode The mode - either "ISO" (expects a file) or "Disk" (expects a directory)
+     * @return True if the path exists and is of the expected type, false otherwise
+     */
+    suspend fun validatePath(path: String?, selectedMode: String): Boolean = withContext(Dispatchers.IO) {
+        if (path.isNullOrBlank()) {
+            return@withContext false
+        }
+
+        try {
+            // Determine expected type based on selected mode
+            val expectedType = if (selectedMode == "ISO") "file" else "dir"
+            val result = runScriptAsRoot("validate_path.sh", listOf(path, expectedType))
+
+            // Check if the path matches the expected type
+            val isValid = if (selectedMode == "ISO") {
+                result.trim() == "VALID_FILE"
+            } else {
+                result.trim() == "VALID_DIR"
+            }
+            isValid
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
+    /**
+     * Gets the current charging suspension state
+     * Probes known kernel backends (input_suspend, charging_enabled, ...);
+     * marks control unsupported when none exists.
+     * Updates the isChargingSuspendedFlow/isChargingSupportedFlow values.
+     * @return True if charging is suspended, false otherwise
+     */
+    suspend fun getChargingState(): Boolean {
+        if (!isRooted) {
+            _isChargingSuspended.value = false
+            _isChargingSupported.value = false
+            return false
+        }
+
+        val result = resultLine(runScriptAsRoot("get_charging_state.sh"))
+        if (result.equals("unsupported", ignoreCase = true)) {
+            _isChargingSupported.value = false
+            _isChargingSuspended.value = false
+            return false
+        }
+        _isChargingSupported.value = true
+        val isSuspended = result == "1"
+        _isChargingSuspended.value = isSuspended
+        return isSuspended
+    }
+
+    /**
+     * Sets the charging suspension state
+     * @param suspend True to suspend charging, false to allow charging
+     * @return "Success" or "Error: ..." for UI feedback
+     */
+    suspend fun setChargingState(suspend: Boolean): String {
+        if (!isRooted) return "Error: Device is not rooted"
+
+        val value = if (suspend) "1" else "0"
+        val result = resultLine(runScriptAsRoot("set_charging_state.sh", listOf(value)))
+
+        // Update the flow with the new state if the operation was successful
+        if (!result.contains("Error")) {
+            _isChargingSupported.value = true
+            _isChargingSuspended.value = suspend
+        }
+
+        return result.ifBlank { "Error: Could not set charging state" }
+    }
+
+    /**
+     * Stable short fingerprint of a script's body.
+     *
+     * Bug reports arrive with the app version but not with the script version,
+     * and the scripts are the part that actually differs between builds and
+     * devices. Logging this lets a report be matched to the exact script that
+     * ran without shipping the whole body to logcat.
+     */
+    private fun scriptFingerprint(content: String): String {
+        val crc = CRC32()
+        crc.update(content.toByteArray())
+        return "%08x(%d bytes)".format(crc.value, content.length)
+    }
+
+    /**
+     * Logs the root-visible facts that decide whether this device can run the
+     * gadget: kernel release, ConfigFS root, UDC controller, LUN ceiling,
+     * available mkfs tools and the charging backend.
+     *
+     * These are the values that differ between a working and a broken setup,
+     * and they are exactly what a bug report needs. Without them the log says
+     * "Error: ConfigFS usb_gadget not found" with no hint of which half failed.
+     * Every probe is read-only and leaves the gadget and ConfigFS untouched.
+     */
+    suspend fun logRootEnvironment() {
+        if (!isRooted) return
+        IsoLog.i("env: kernel=${unameRelease()} ${linkStatus()}")
+        // Both probes log their own results; probing LUNs uses a throwaway
+        // unbound function instance, so it is safe to run while the gadget is on.
+        probeMaxLuns()
+        probeFsTools()
+    }
+
+    /** Kernel release string, or "unknown" when it cannot be read. */
+    private suspend fun unameRelease(): String =
+        runAsRootForChecking(listOf("uname -r")).trim().ifEmpty { "unknown" }
+
+    /**
+     * One-line description of the USB link: where ConfigFS is mounted, which
+     * UDC controllers exist, and what state each is in.
+     *
+     * The state is what separates "the gadget is bound" from "the host actually
+     * enumerated it": the app's own status check only proves the first, so a
+     * gadget that is up but invisible to the PC looks identical without it.
+     * `configured` means the host finished enumeration; anything else means the
+     * drive will not show up yet.
+     *
+     * Deliberately a single command producing a single line: runAsRootForChecking
+     * returns only the last non-empty line, so emitting two echo lines would
+     * silently drop the first one.
+     */
+    private suspend fun linkStatus(): String {
+        val out = runAsRootForChecking(
+            listOf(
+                "echo cfg=\$( [ -d /sys/kernel/config/usb_gadget ] && echo /sys/kernel/config" +
+                        " || { [ -d /config/usb_gadget ] && echo /config || echo none; } )" +
+                        " udc=\$(ls -1 /sys/class/udc 2>/dev/null | tr '\\n' ',')" +
+                        " state=\$(cat /sys/class/udc/*/state 2>/dev/null | tr '\\n' ',')"
+            )
+        ).trim()
+        return out.ifEmpty { "unknown" }
+    }
+
+    /**
+     * Loads and executes as root a script from the assets folder
+     * @param scriptName The name of the script file in assets/scripts/
+     * @param args List of arguments to pass to the script
+     * @return The output from the script execution
+     */
+    private suspend fun runScriptAsRoot(scriptName: String, args: List<String> = emptyList()): String = withContext(Dispatchers.IO) {
+        var output: String
+        val startedAt = SystemClock.elapsedRealtime()
+        try {
+            // Read the script content from assets
+            val scriptContent = appContext.assets.open("scripts/$scriptName").bufferedReader().readText()
+
+            // Inject shared gadget helpers to avoid duplicated shell logic.
+            val fullContent = if (scriptName == "gadget_common.sh") {
+                scriptContent
+            } else {
+                val common = try {
+                    appContext.assets.open("scripts/gadget_common.sh").bufferedReader().readText()
+                } catch (_: Exception) {
+                    ""
+                }
+                common + "\n" + scriptContent
+            }
+
+            // Create a temporary file for the script
+            val tempScript = java.io.File.createTempFile("temp_script_", ".sh", appContext.cacheDir)
+            tempScript.writeText(fullContent)
+            tempScript.setExecutable(true)
+
+            // Keep the script path as its own argv[0]; joining it with a
+            // pre-quoted arg string would glue them together into one token.
+            val fullCommand = (listOf(tempScript.absolutePath) + args)
+                .joinToString(" ") { shellQuote(it) }
+
+            IsoLog.d(
+                "script $scriptName: start ${scriptFingerprint(fullContent)} " +
+                        "args=${args.joinToString(prefix = "[", postfix = "]")} " +
+                        "rooted=$isRooted maxDevices=${getMaxDevices()}"
+            )
+
+            val process = Runtime.getRuntime().exec(arrayOf("su", "-c", fullCommand))
+
+            val reader = BufferedReader(InputStreamReader(process.inputStream))
+            val errorReader = BufferedReader(InputStreamReader(process.errorStream))
+            val outputBuilder = StringBuilder()
+
+            // Read standard output using useLines to prevent infinite blocking
+            reader.useLines { lines ->
+                lines.forEach { line ->
+                    outputBuilder.appendLine(line)
+                }
+            }
+
+            // Read error output if any using useLines to prevent infinite blocking
+            errorReader.useLines { lines ->
+                lines.forEach { line ->
+                    outputBuilder.appendLine(line)
+                }
+            }
+
+            process.waitFor()
+            val exitCode = process.exitValue()
+
+            // Clean up the temporary file
+            tempScript.delete()
+
+            output = outputBuilder.toString().trim()
+
+            IsoLog.d("script $scriptName: end exit=$exitCode tookMs=${SystemClock.elapsedRealtime() - startedAt}")
+            IsoLog.block("script $scriptName", output)
+        } catch (e: Exception) {
+            IsoLog.e("script $scriptName: threw after ${SystemClock.elapsedRealtime() - startedAt}ms", e)
+            e.printStackTrace()
+            output = "Error: Could not execute script - ${e.message}"
+        }
+
+        output
+    }
+}

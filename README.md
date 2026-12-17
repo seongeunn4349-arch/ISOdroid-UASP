@@ -1,0 +1,100 @@
+# ISOdroid UASP + BOT (Dual-Mode USB Mass Storage / UASP App & Kernel Patching Guide)
+
+[rodrig20/ISOdroid](https://github.com/rodrig20/ISOdroid)를 기반으로, 기존 **BOT (`f_mass_storage`)** 뿐만 아니라 **UASP (`f_tcm` / USB Attached SCSI Protocol)**까지 완벽하게 지원하는 듀얼 모드 Android 앱과 **Linux 커널 UASP 활성화/패치 가이드**입니다.
+
+---
+
+## 1. 루팅이 필요한가요?
+
+- **네, 루팅이 필수입니다.** (KernelSU / KernelSU-Next / Magisk 지원)
+- Android에서 USB 가젯을 제어하려면 `/config/usb_gadget` (ConfigFS)와 `/config/target` (LIO Target Core), 그리고 Android 17+ FUSE 우회 경로(`/data/media/0/...`)에 루트 권한으로 직접 접근해야 하기 때문입니다.
+
+---
+
+## 2. 앱 주요 기능 (`ISOdroid_UASP.apk`)
+
+- **ISOdroid 원본과 동일한 UI / 설정 구조**
+- **듀얼 전송 모드 (`설정 → USB → USB transport`)**:
+  - **BOT (`f_mass_storage`, 기본값)**: 대부분의 AOSP 커널에서 바로 동작, Linux 4.9에서 최고 속도(~410 MB/s R / ~225 MB/s W) 및 BIOS/UEFI ISO 부팅 호환
+  - **UASP (`f_tcm`)**: `UASP buffered I/O` (`fd_buffered_io=1`) 및 `UASP write cache` (`emulate_write_cache=1`) 스위치 지원
+- **6종 디스크 이미지 생성 및 자동 포맷**: `exFAT`, `FAT32`, `NTFS`, `ext4`, `F2FS`, `RAW`
+- **Android 17+ FUSE 경로 자동 변환**: `/sdcard/...` → `/data/media/0/...` (커널 `TCM_FILEIO` 및 `mkfs.*` 오류 방지)
+- **Windows `ssudbus2.sys` BSOD 회피**: Samsung VID(`0x04e8`) 대신 Linux Foundation VID/PID(`0x1d6b:0x0104`, `bcdUSB=0x0310`) 사용
+
+---
+
+## 3. 커널에 반드시 추가해야 하는 Kconfig 옵션
+
+UASP 모드를 사용하려면 커널 `defconfig`에 아래 옵션들이 활성화되어 있어야 합니다.
+
+```kconfig
+# UASP (USB Attached SCSI) Gadget + LIO Target Core
+CONFIG_USB_CONFIGFS=y
+CONFIG_USB_F_TCM=y
+CONFIG_USB_CONFIGFS_F_TCM=y
+CONFIG_TARGET_CORE=y
+CONFIG_TCM_FILEIO=y
+
+# 기존 BOT 모드 유지 (f_tcm과 충돌 없음)
+CONFIG_USB_CONFIGFS_MASS_STORAGE=y
+
+# USB 3.0/3.1 SuperSpeed 컨트롤러 (DWC3 기준)
+CONFIG_USB_DWC3=y
+CONFIG_USB_DWC3_DUAL_ROLE=y
+```
+
+### 패치 전 커널 소스 체크리스트
+1. `drivers/usb/gadget/function/f_tcm.c` 존재 여부 확인
+2. `drivers/usb/dwc3/gadget.c`에 `stream_capable` / `DEPEVT_STREAMEVT` 관련 코드 존재 여부 및 SoC 글루(`dwc3-*.c`)에서 스트림 차단 여부 확인
+3. `USB_CONFIGFS_MASS_STORAGE`와 `USB_CONFIGFS_F_TCM`은 ConfigFS에서 공존 가능
+
+---
+
+## 4. 커널 패치 방법 (Linux 4.9 / DWC3 기준)
+
+Linux 4.9 기반 모바일 커널(특히 Exynos 9810 DWC3)은 위 Kconfig만 켜서는 **Windows에서 BSOD, ADB offline, 마운트 멈춤, 포맷 무한로딩**이 발생합니다. 아래 4가지 영역을 반드시 패치해야 합니다. (포함된 `S9_Exynos9810_UASP_fix_45.patch` 참고)
+
+### ① `drivers/usb/gadget/function/f_fs.c` — ADB `offline` 버그 수정
+- SuperSpeed `ffs.adb` 디스크립터 파싱 시 `ds + USB_DT_ENDPOINT_SIZE` 포인터 연산 버그로 쓰레기 메모리를 읽어 `stream_capable=true`가 켜지는 버그가 있습니다.
+- `((u8 *)ds + ds->bLength)`로 수정합니다.
+
+### ② `drivers/usb/dwc3/gadget.c` & `core.h` — DWC3 Bulk Stream 수정
+- `dwc3_gadget_set_ep_config()`: `stream_capable` Bulk 엔드포인트에 `DWC3_DEPCFG_XFER_COMPLETE_EN | DWC3_DEPCFG_XFER_NOT_READY_EN` 활성화, `DWC3_DEPCFG_XFER_IN_PROGRESS_EN`은 비활성화
+- `dwc3_prepare_one_trb()`: 스트림 마지막 TRB에 `DWC3_TRB_CTRL_LST` 설정 및 `DWC3_TRB_CTRL_CSP` 해제
+- `__dwc3_gadget_kick_transfer()`: `STARTTRANSFER` 파라미터에 `req->request.stream_id` 전달, `dwc3_send_gadget_ep_cmd()`의 링크 웨이크업 조건을 `(cmd & 0xf) == DWC3_DEPCMD_STARTTRANSFER`로 수정
+- `stream_timer`(100ms) 및 `last_resource_index` 기반 `DEPEVT_TRANSFER_NO_RESOURCE(-22)` 자동 복구 추가
+- `DEPEVT_STREAMEVT_NOTFOUND`에서 강제 `ENDTRANSFER` 호출 금지
+
+### ③ `drivers/usb/gadget/function/f_tcm.c` & `tcm.h` — UASP 프로토콜·포맷·성능 수정
+- `tcm_get_alt()` 콜백 구현 (`SET_INTERFACE(alt=1)`이 `-EOPNOTSUPP`로 거절되는 문제 해결)
+- `uasp_set_alt()`: `config_ep_by_speed_and_alt(..., USB_G_ALT_INT_UAS)` 및 `gadget->speed >= USB_SPEED_SUPER` 적용
+- `usbg_prepare_w_request()`: SuperSpeed Bulk OUT에서 1024B 배수가 아닌 쓰기(512B MBR/GPT, 16896B GPT 백업 등)를 위해 1024B 정렬 바운스 버퍼 사용
+- `get_cmd_dir()`: Windows 포맷 시 사용하는 SCSI opcode 추가 (`UNMAP`, `WRITE_SAME`, `WRITE_SAME_16`, `0x8e`, `SYNCHRONIZE_CACHE_16`, `VERIFY_16`, `FORMAT_UNIT`, `LOG_SENSE`)
+- `usbg_data_write_cmpl()` / `uasp_send_write_request()`: 오류 시 반드시 `complete(&cmd->write_complete)` 호출 + 10초 타임아웃 + `usb_ep_dequeue()` 후 `transport_generic_free_cmd()`로 언마운트 데드락 및 워치독 재부팅 방지
+- **성능 최적화**: `bMaxBurst = 15`, SuperSpeed `uasp_cmd_complete()`에서 `ep_cmd` 즉시 재큐잉(QD=16 파이프라이닝), `tpg->workqueue` `WQ_HIGHPRI | WQ_CPU_INTENSIVE` (8워커)
+
+### ④ `drivers/target/target_core_transport.c` & `target_core_file.c` — 4K 레이턴시 최적화
+- `target_completion_wq`에 `WQ_HIGHPRI` 플래그 추가
+- `fd_do_rw()`에서 16 SG 이하(4KB~64KB) I/O 시 `kcalloc`/`kfree` 대신 스택 `struct bio_vec stack_bvec[16]` 사용
+
+### 패치 적용 예시
+```bash
+cd /path/to/your/kernel
+git apply --check S9_Exynos9810_UASP_fix_45.patch
+git apply S9_Exynos9810_UASP_fix_45.patch
+```
+
+---
+
+## 5. 빌드 방법 (앱)
+
+```bash
+./gradlew assembleDebug
+# 출력: app/build/outputs/apk/debug/app-debug.apk
+```
+
+---
+
+## 라이선스 / 원본 프로젝트
+
+- 앱 UI 및 기본 구조는 [rodrig20/ISOdroid](https://github.com/rodrig20/ISOdroid)를 기반으로 합니다.
