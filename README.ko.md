@@ -79,6 +79,8 @@ CONFIG_TCM_FILEIO=y
 
 # 기존 BOT 모드 유지 (f_tcm과 충돌 없음)
 CONFIG_USB_CONFIGFS_MASS_STORAGE=y
+# BOT 파이프라인 버퍼 수 확장 (기본값 2 -> 16, 순차 400+ MB/s 달성에 필수)
+CONFIG_USB_GADGET_STORAGE_NUM_BUFFERS=16
 
 # USB 3.0/3.1 SuperSpeed 컨트롤러 (DWC3 기준)
 CONFIG_USB_DWC3=y
@@ -94,7 +96,7 @@ CONFIG_USB_DWC3_DUAL_ROLE=y
 
 ## 4. 커널 패치 방법 (Linux 4.9 / DWC3 기준)
 
-Linux 4.9 기반 모바일 커널(특히 Exynos 9810 DWC3)은 위 Kconfig만 켜서는 **Windows에서 BSOD, ADB offline, 마운트 멈춤, 포맷 무한로딩**이 발생합니다. 아래 4가지 영역을 반드시 패치해야 합니다. (포함된 `patches/S9_Exynos9810_UASP_fix_45.patch` 참고)
+Linux 4.9 기반 모바일 커널(특히 Exynos 9810 DWC3)은 위 Kconfig만 켜서는 **Windows에서 BSOD, ADB offline, 마운트 멈춤, 포맷 무한로딩**이 발생합니다. 아래 5가지 영역을 패치해야 합니다. (①~④는 UASP 안정화 패치로 `patches/S9_Exynos9810_UASP_fix_45.patch`에 포함되어 있으며, **⑤ BOT 400+ MB/s 고속화 패치**는 4.9 / 4.19 / 5.x / 6.x **모든 커널 버전**에 공통으로 적용됩니다.)
 
 ### ① `drivers/usb/gadget/function/f_fs.c` — ADB `offline` 버그 수정
 - SuperSpeed `ffs.adb` 디스크립터 파싱 시 `ds + USB_DT_ENDPOINT_SIZE` 포인터 연산 버그로 쓰레기 메모리를 읽어 `stream_capable=true`가 켜지는 버그가 있습니다.
@@ -115,9 +117,23 @@ Linux 4.9 기반 모바일 커널(특히 Exynos 9810 DWC3)은 위 Kconfig만 켜
 - `usbg_data_write_cmpl()` / `uasp_send_write_request()`: 오류 시 반드시 `complete(&cmd->write_complete)` 호출 + 10초 타임아웃 + `usb_ep_dequeue()` 후 `transport_generic_free_cmd()`로 언마운트 데드락 및 워치독 재부팅 방지
 - **성능 최적화**: `bMaxBurst = 15`, SuperSpeed `uasp_cmd_complete()`에서 `ep_cmd` 즉시 재큐잉(QD=16 파이프라이닝), `tpg->workqueue` `WQ_HIGHPRI | WQ_CPU_INTENSIVE` (8워커)
 
-### ④ `drivers/target/target_core_transport.c` & `target_core_file.c` — 4K 레이턴시 최적화
+### ④ `drivers/target/target_core_transport.c` & `target_core_file.c` — 4K 레이턴시 및 Readahead 최적화
 - `target_completion_wq`에 `WQ_HIGHPRI` 플래그 추가
 - `fd_do_rw()`에서 16 SG 이하(4KB~64KB) I/O 시 `kcalloc`/`kfree` 대신 스택 `struct bio_vec stack_bvec[16]` 사용
+- `fd_configure_device()`에서 `file->f_ra.ra_pages = 1024;` (4 MB VFS Readahead) 설정
+
+### ⑤ `drivers/usb/gadget/function/storage_common.h`, `storage_common.c` & `f_mass_storage.c` — BOT 400+ MB/s 고속화 패치
+> **순정 커널에서 BOT 속도가 200~300 MB/s에 막히는 이유:** 기본 `f_mass_storage`는 전송 버퍼가 `16 KB`(`FSG_BUFLEN`), 파이프라인 버퍼가 `2개`(`NUM_BUFFERS=2`)로 매우 작고, `/storage/emulated/0/` 경로가 느린 Android FUSE 데몬을 거치며, I/O 스레드가 리틀 코어와 CPU 절전(deep idle) 지연을 겪기 때문입니다. 아래 4가지를 적용하면 **Linux 4.9 / 4.19 / 5.x / 6.x 공통으로 400+ MB/s**가 나옵니다.
+- **`storage_common.h`**: `#define FSG_BUFLEN ((u32)16384)` → **`((u32)65536)`** (64 KB, 4배 확장)
+- **`.config` / `defconfig`**: **`CONFIG_USB_GADGET_STORAGE_NUM_BUFFERS=16`** (기본 `2` → 8배 깊은 USB 파이프라인)
+- **`storage_common.c` (`fsg_lun_open`)**:
+  - **Android FUSE 우회**: 커널이 파일을 열 때 `/storage/emulated/<id>/...` 경로를 네이티브 `/data/media/<id>/...`로 자동 변환해 직접 오픈 (실패 시 원본 경로 폴백)
+  - **4 MB VFS Readahead**: `filp->f_ra.ra_pages = 1024;` 적용
+  - **4 GB 초과 ISO 지원**: 구형 CDROM 섹터 상한(`256*60*75`) 제거
+- **`f_mass_storage.c`**:
+  - `fsg_main_thread()`: I/O 워커 스레드에 `SCHED_FIFO`(우선순위 `1`) 실시간 스케줄러 적용 및 빅/프라임 코어(`CPU 4~7`) 고정
+  - `do_read()` / `do_write()`: `pm_qos_update_request_timeout(&fsg_qos_dma, 0, 1500000)` (`PM_QOS_CPU_DMA_LATENCY = 0`) 부스트로 USB 3.0 인터럽트 절전 지연 제거
+  - `do_synchronize_cache()`: `curlun->nofua` 설정 시 불필요한 `fsync` 스킵
 
 ### 패치 적용 예시 (Linux 4.9 커널)
 ```bash

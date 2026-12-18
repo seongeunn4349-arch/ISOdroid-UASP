@@ -79,6 +79,8 @@ CONFIG_TCM_FILEIO=y
 
 # Keep standard BOT mode (coexists cleanly with f_tcm)
 CONFIG_USB_CONFIGFS_MASS_STORAGE=y
+# Increase BOT pipeline buffers from default 2 -> 16 (required for 400+ MB/s sequential speed)
+CONFIG_USB_GADGET_STORAGE_NUM_BUFFERS=16
 
 # USB 3.0/3.1 SuperSpeed Controller (DWC3)
 CONFIG_USB_DWC3=y
@@ -94,7 +96,7 @@ CONFIG_USB_DWC3_DUAL_ROLE=y
 
 ## 4. Kernel Patching Guide (Linux 4.9 / DWC3)
 
-Simply enabling the Kconfig options on Linux 4.9 mobile kernels (such as Exynos 9810 DWC3) causes **ADB `offline`, Windows BSOD, mount hangs, and infinite Windows Format loops**. Apply the following 4 patches (all included in `patches/S9_Exynos9810_UASP_fix_45.patch`):
+Simply enabling the Kconfig options on Linux 4.9 mobile kernels (such as Exynos 9810 DWC3) causes **ADB `offline`, Windows BSOD, mount hangs, and infinite Windows Format loops**. Apply the following 5 patches (UASP fixes are included in `patches/S9_Exynos9810_UASP_fix_45.patch`; patch ⑤ is required on **all** kernel versions — 4.9, 4.19, 5.x, 6.x — to unlock 400+ MB/s BOT throughput):
 
 ### ① `drivers/usb/gadget/function/f_fs.c` — Fix ADB `offline`
 - Fix the SuperSpeed descriptor pointer arithmetic bug `ds + USB_DT_ENDPOINT_SIZE` → `((u8 *)ds + ds->bLength)` so `ffs.adb` does not read garbage memory and falsely enable `dep->stream_capable`.
@@ -114,9 +116,23 @@ Simply enabling the Kconfig options on Linux 4.9 mobile kernels (such as Exynos 
 - In `usbg_data_write_cmpl()` / `uasp_send_write_request()`: Always call `complete(&cmd->write_complete)` on error, add a 10s timeout + `usb_ep_dequeue()`, and free cleanly to prevent unmount deadlocks and watchdog reboots.
 - **Performance**: Set `bMaxBurst = 15`, pipeline `ep_cmd` immediately in `uasp_cmd_complete()` for SuperSpeed streams (QD=16), and configure `tpg->workqueue` with `WQ_HIGHPRI | WQ_MEM_RECLAIM | WQ_CPU_INTENSIVE` (8 workers pinned to the USB3 IRQ big core).
 
-### ④ `drivers/target/target_core_transport.c` & `target_core_file.c` — 4K Latency Optimization
+### ④ `drivers/target/target_core_transport.c` & `target_core_file.c` — 4K Latency & Readahead Optimization
 - Add `WQ_HIGHPRI` to `target_completion_wq`.
 - Use a stack-allocated `struct bio_vec stack_bvec[16]` in `fd_do_rw()` for transfers ≤ 16 SG entries (4KB–64KB) to eliminate per-I/O `kcalloc`/`kfree`.
+- In `fd_configure_device()`: Set `file->f_ra.ra_pages = 1024;` (4 MB VFS readahead) for high-speed sequential streaming.
+
+### ⑤ `drivers/usb/gadget/function/storage_common.h`, `storage_common.c` & `f_mass_storage.c` — BOT 400+ MB/s Speed Optimization
+> **Why BOT caps at ~200–300 MB/s on stock kernels:** Stock Linux `f_mass_storage` uses tiny `16 KB` buffers (`FSG_BUFLEN`) with only `2` pipeline slots (`NUM_BUFFERS=2`), routes `/storage/emulated/0/` through Android's slow FUSE daemon, and lets the worker thread run on LITTLE cores with CPU deep-idle latency. Apply these 4 tweaks to hit **400+ MB/s** on USB 3.0 SuperSpeed (works on **Linux 4.9, 4.19, 5.x, and 6.x**):
+- **`storage_common.h`**: Change `#define FSG_BUFLEN ((u32)16384)` → **`((u32)65536)`** (64 KB chunks, 4× larger).
+- **`.config` / `defconfig`**: Set **`CONFIG_USB_GADGET_STORAGE_NUM_BUFFERS=16`** (default `2` → 8× deeper USB pipeline).
+- **`storage_common.c` (`fsg_lun_open`)**:
+  - **Android FUSE bypass**: Rewrite `/storage/emulated/<id>/...` → `/data/media/<id>/...` when opening backing files directly in kernel space (with fallback to original path).
+  - **4 MB VFS Readahead**: Set `filp->f_ra.ra_pages = 1024;`.
+  - **>4 GB ISO support**: Remove the legacy `256*60*75` CDROM sector cap.
+- **`f_mass_storage.c`**:
+  - In `fsg_main_thread()`: Elevate worker thread to `SCHED_FIFO` (priority `1`) and pin to Big/Prime CPU cores (`CPU 4–7`).
+  - In `do_read()` / `do_write()`: Kick `pm_qos_update_request_timeout(&fsg_qos_dma, 0, 1500000)` (`PM_QOS_CPU_DMA_LATENCY = 0`) to prevent CPU deep-idle USB IRQ latency spikes.
+  - In `do_synchronize_cache()`: Return `0` immediately when `curlun->nofua` is set to avoid redundant `fsync` stalls.
 
 ### Applying the Patch (Linux 4.9 Kernels)
 ```bash
