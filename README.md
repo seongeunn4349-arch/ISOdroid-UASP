@@ -25,6 +25,17 @@ Based on [rodrig20/ISOdroid](https://github.com/rodrig20/ISOdroid), this reposit
 - **Android 17+ FUSE Path Translation**: Automatically maps `/sdcard/...` and `/storage/emulated/0/...` → `/data/media/0/...`
 - **Windows `ssudbus2.sys` BSOD Avoidance**: Uses Linux Foundation VID/PID (`0x1d6b:0x0104`, `bcdUSB=0x0310`) instead of Samsung `0x04e8` so Windows loads native `UASPStor.sys` / `USBSTOR.sys`.
 
+### Real-World CrystalDiskMark Proof (Galaxy S9 `starlte`, UFS 2.1, Kernel `#45`)
+
+| Mode | SEQ1M Q8T1 (R / W) | **RND4K Q32T1 (R / W)** | RND4K Q1T1 (R / W) |
+| :--- | :---: | :---: | :---: |
+| **BOT (`f_mass_storage`)** | **415.03 / 225.97 MB/s** | 27.32 / 27.34 MB/s | **27.18 / 27.19 MB/s** |
+| **UASP (`f_tcm`)** | 236.24 / **230.00 MB/s** | **84.89 / 74.96 MB/s (3.1× BOT!)** | 24.31 / 26.38 MB/s |
+
+| BOT (`f_mass_storage`) | UASP (`f_tcm`, Kernel `#45`) |
+| :---: | :---: |
+| ![BOT CrystalDiskMark](docs/images/bench_bot.png) | ![UASP CrystalDiskMark](docs/images/bench_uasp.png) |
+
 ### Supported Disk Image Formats (Verified 6/6)
 
 | Format | Device Tool | Windows Explorer | Linux / macOS | Notes |

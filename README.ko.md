@@ -25,6 +25,17 @@
 - **Android 17+ FUSE 경로 자동 변환**: `/sdcard/...` → `/data/media/0/...` (커널 `TCM_FILEIO` 및 `mkfs.*` 오류 방지)
 - **Windows `ssudbus2.sys` BSOD 회피**: Samsung VID(`0x04e8`) 대신 Linux Foundation VID/PID(`0x1d6b:0x0104`, `bcdUSB=0x0310`) 사용
 
+### 실측 CrystalDiskMark 비교 (Galaxy S9 `starlte`, UFS 2.1, 커널 `#45`)
+
+| 모드 | SEQ1M Q8T1 (읽기 / 쓰기) | **RND4K Q32T1 (읽기 / 쓰기)** | RND4K Q1T1 (읽기 / 쓰기) |
+| :--- | :---: | :---: | :---: |
+| **BOT (`f_mass_storage`)** | **415.03 / 225.97 MB/s** | 27.32 / 27.34 MB/s | **27.18 / 27.19 MB/s** |
+| **UASP (`f_tcm`)** | 236.24 / **230.00 MB/s** | **84.89 / 74.96 MB/s (BOT 대비 3.1배!)** | 24.31 / 26.38 MB/s |
+
+| BOT (`f_mass_storage`) | UASP (`f_tcm`, 커널 `#45`) |
+| :---: | :---: |
+| ![BOT CrystalDiskMark](docs/images/bench_bot.png) | ![UASP CrystalDiskMark](docs/images/bench_uasp.png) |
+
 ### 지원 디스크 이미지 포맷 (6종 전수 검증 완료)
 
 | 포맷 | 기기 내 사용 도구 | Windows 탐색기 | Linux / macOS | 비고 |

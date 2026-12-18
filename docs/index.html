@@ -157,10 +157,10 @@
         <div class="stat-sub ko">USB 3.1 Gen1 · UFS 2.1 풀스피드</div>
       </div>
       <div class="stat">
-        <div class="stat-label">UASP SEQ1M Read / Write</div>
-        <div class="stat-val">341 / 226 MB/s</div>
-        <div class="stat-sub en">QD=16 pipelining + 8 big-core workers</div>
-        <div class="stat-sub ko">QD=16 파이프라이닝 + 빅코어 8워커</div>
+        <div class="stat-label">UASP RND4K Q32T1</div>
+        <div class="stat-val">84.9 / 75.0 MB/s</div>
+        <div class="stat-sub en">3.1× faster random 4K than BOT (230 MB/s W)</div>
+        <div class="stat-sub ko">BOT 대비 3.1배 빠른 다중큐 4K (쓰기 230 MB/s)</div>
       </div>
       <div class="stat">
         <div class="stat-label">Multi-LUN Verified</div>
@@ -183,29 +183,36 @@
           <thead>
             <tr>
               <th>Mode</th>
-              <th>SEQ1M Read</th>
-              <th>SEQ1M Write</th>
+              <th>SEQ1M Q8T1 (R / W)</th>
+              <th>RND4K Q32T1 (R / W)</th>
               <th>RND4K Q1T1 (R / W)</th>
-              <th>Notes</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <td><strong>BOT (<code>f_mass_storage</code>, Default)</strong></td>
-              <td class="hl">408 ~ 416 MB/s</td>
-              <td class="hl">219 ~ 225 MB/s</td>
-              <td class="hl">26.91 / 25.44 MB/s</td>
-              <td>BIOS/UEFI ISO boot &amp; highest 4K speed</td>
+              <td class="hl">415.03 / 225.97 MB/s</td>
+              <td>27.32 / 27.34 MB/s</td>
+              <td class="hl">27.18 / 27.19 MB/s</td>
             </tr>
             <tr>
-              <td><strong>UASP (<code>f_tcm</code>, Patch #45)</strong></td>
-              <td class="hl">340+ MB/s</td>
-              <td class="hl">226+ MB/s</td>
-              <td>14+ / 11+ MB/s</td>
-              <td>QD=16 pipelining, Windows Format &amp; 16 LUNs OK</td>
+              <td><strong>UASP (<code>f_tcm</code>, Kernel #45)</strong></td>
+              <td>236.24 / <span class="hl">230.00 MB/s</span></td>
+              <td class="hl">84.89 / 74.96 MB/s (3.1×)</td>
+              <td>24.31 / 26.38 MB/s</td>
             </tr>
           </tbody>
         </table>
+        <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:14px; margin-top:18px;">
+          <figure style="margin:0; text-align:center;">
+            <img src="images/bench_bot.png" alt="BOT CrystalDiskMark" style="width:100%; border-radius:10px; border:1px solid var(--border);" />
+            <figcaption style="color:var(--muted); font-size:0.84rem; margin-top:6px;">BOT (f_mass_storage) — 415 MB/s Seq Read</figcaption>
+          </figure>
+          <figure style="margin:0; text-align:center;">
+            <img src="images/bench_uasp.png" alt="UASP CrystalDiskMark" style="width:100%; border-radius:10px; border:1px solid var(--border);" />
+            <figcaption style="color:var(--muted); font-size:0.84rem; margin-top:6px;">UASP (f_tcm #45) — 84.9 / 75.0 MB/s RND4K Q32T1 (3.1×)</figcaption>
+          </figure>
+        </div>
       </div>
     </section>
 
