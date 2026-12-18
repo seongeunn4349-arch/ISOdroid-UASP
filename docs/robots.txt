@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://seongeunn4349-arch.github.io/ISOdroid-UASP/sitemap.xml
