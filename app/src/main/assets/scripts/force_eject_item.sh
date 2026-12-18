@@ -15,6 +15,8 @@ if ! gadget_is_bound; then
     exit 1
 fi
 
+sync 2>/dev/null || true
+
 if uasp_link_present || [ -d "$TPG_DIR/lun/lun_$CLEAN_ID" ]; then
     unbind_gadget
     echo 0 > "$TPG_DIR/enable" 2>/dev/null || true

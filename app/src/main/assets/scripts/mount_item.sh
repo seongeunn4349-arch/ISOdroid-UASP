@@ -170,6 +170,7 @@ echo "" > "$FILE_NODE" 2>/dev/null || true
 echo "$RO_VALUE" > "$TARGET/ro" 2>/dev/null || true
 echo 1 > "$TARGET/removable" 2>/dev/null || true
 echo "$CDROM_VALUE" > "$TARGET/cdrom" 2>/dev/null || true
+echo 1 > "$TARGET/nofua" 2>/dev/null || true
 printf '%s' "$DISPLAY_NAME" 2>/dev/null | cut -c1-16 > "$TARGET/inquiry_string" 2>/dev/null || true
 
 if echo "$BACKING" > "$FILE_NODE" 2>/dev/null; then

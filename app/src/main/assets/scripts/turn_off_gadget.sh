@@ -3,6 +3,8 @@
 
 gadget_locate || exit 1
 
+sync 2>/dev/null || true
+
 for f in "$FUNC_PATH"/lun*/file; do
     if [ -f "$f" ]; then
         echo "" > "$f" 2>/dev/null || true
@@ -73,4 +75,25 @@ sleep 1
 if gadget_is_unbound; then
     bind_gadget >/dev/null 2>&1 || true
 fi
+
+VM_ORIG_FILE="/data/local/tmp/.isodroid_orig_vm_dirty"
+if [ -f "$VM_ORIG_FILE" ]; then
+    read O_DB O_DBB O_DR O_DBR O_DE O_DW < "$VM_ORIG_FILE" 2>/dev/null || true
+    if [ -n "$O_DB" ] && [ "$O_DB" -gt 0 ] 2>/dev/null; then
+        echo "$O_DB" > /proc/sys/vm/dirty_bytes 2>/dev/null || true
+    elif [ -n "$O_DR" ]; then
+        echo 0 > /proc/sys/vm/dirty_bytes 2>/dev/null || true
+        echo "$O_DR" > /proc/sys/vm/dirty_ratio 2>/dev/null || true
+    fi
+    if [ -n "$O_DBB" ] && [ "$O_DBB" -gt 0 ] 2>/dev/null; then
+        echo "$O_DBB" > /proc/sys/vm/dirty_background_bytes 2>/dev/null || true
+    elif [ -n "$O_DBR" ]; then
+        echo 0 > /proc/sys/vm/dirty_background_bytes 2>/dev/null || true
+        echo "$O_DBR" > /proc/sys/vm/dirty_background_ratio 2>/dev/null || true
+    fi
+    [ -n "$O_DE" ] && echo "$O_DE" > /proc/sys/vm/dirty_expire_centisecs 2>/dev/null || true
+    [ -n "$O_DW" ] && echo "$O_DW" > /proc/sys/vm/dirty_writeback_centisecs 2>/dev/null || true
+    rm -f "$VM_ORIG_FILE" 2>/dev/null || true
+fi
+
 echo "Success"
