@@ -96,6 +96,7 @@ class RootManager(context: Context) {
         val settingsRepo = SettingsRepository(appContext)
         val identity = settingsRepo.usbIdentityFlow.first()
         val transportMode = settingsRepo.usbTransportModeFlow.first()
+        val ramWriteCache = if (settingsRepo.ramWriteCacheFlow.first()) "1" else "0"
 
         // Scripts print a single trailing status line ("Success..." / "Error: ..."); parse the last non-blank line.
         val result = resultLine(
@@ -106,7 +107,8 @@ class RootManager(context: Context) {
                     identity.manufacturer,
                     identity.product,
                     identity.serial,
-                    transportMode
+                    transportMode,
+                    ramWriteCache
                 )
             )
         )
@@ -190,8 +192,9 @@ class RootManager(context: Context) {
         val sr = SettingsRepository(appContext)
         val bufferedIo = if (sr.uaspBufferedIoFlow.first()) "1" else "0"
         val writeCache = if (sr.uaspWriteCacheFlow.first()) "1" else "0"
+        val ramWriteCache = if (sr.ramWriteCacheFlow.first()) "1" else "0"
         val transportMode = sr.usbTransportModeFlow.first()
-        val result = resultLine(runScriptAsRoot("mount_item.sh", listOf(filePath, displayName, mode, actualFilePath, (maxDevices - 1).toString(), roArg, cdromArg, transportMode, bufferedIo, writeCache)))
+        val result = resultLine(runScriptAsRoot("mount_item.sh", listOf(filePath, displayName, mode, actualFilePath, (maxDevices - 1).toString(), roArg, cdromArg, transportMode, bufferedIo, writeCache, ramWriteCache)))
         IsoLog.i("mount: mode=$mode cdrom=$cdrom ro=${roArg.ifEmpty { "auto" }} -> $result")
         return result
     }
@@ -415,6 +418,36 @@ class RootManager(context: Context) {
      * @param suspend True to suspend charging, false to allow charging
      * @return "Success" or "Error: ..." for UI feedback
      */
+    suspend fun setRamWriteCacheLive(enabled: Boolean) {
+        if (!isRooted) return
+        val cmds = if (enabled) {
+            listOf(
+                "VM_ORIG_FILE=/data/local/tmp/.isodroid_orig_vm_dirty; " +
+                "if [ ! -f \"\$VM_ORIG_FILE\" ]; then " +
+                "printf '%s %s %s %s %s %s\\n' \"\$(cat /proc/sys/vm/dirty_bytes 2>/dev/null || echo 0)\" \"\$(cat /proc/sys/vm/dirty_background_bytes 2>/dev/null || echo 0)\" \"\$(cat /proc/sys/vm/dirty_ratio 2>/dev/null || echo 20)\" \"\$(cat /proc/sys/vm/dirty_background_ratio 2>/dev/null || echo 5)\" \"\$(cat /proc/sys/vm/dirty_expire_centisecs 2>/dev/null || echo 3000)\" \"\$(cat /proc/sys/vm/dirty_writeback_centisecs 2>/dev/null || echo 500)\" > \"\$VM_ORIG_FILE\" 2>/dev/null || true; fi",
+                "echo 0 > /proc/sys/vm/dirty_bytes 2>/dev/null || true",
+                "echo 0 > /proc/sys/vm/dirty_background_bytes 2>/dev/null || true",
+                "echo 60 > /proc/sys/vm/dirty_ratio 2>/dev/null || true",
+                "echo 40 > /proc/sys/vm/dirty_background_ratio 2>/dev/null || true",
+                "echo 3000 > /proc/sys/vm/dirty_expire_centisecs 2>/dev/null || true",
+                "echo 500 > /proc/sys/vm/dirty_writeback_centisecs 2>/dev/null || true"
+            )
+        } else {
+            listOf(
+                "sync 2>/dev/null || true",
+                "VM_ORIG_FILE=/data/local/tmp/.isodroid_orig_vm_dirty; " +
+                "if [ -f \"\$VM_ORIG_FILE\" ]; then " +
+                "read O_DB O_DBB O_DR O_DBR O_DE O_DW < \"\$VM_ORIG_FILE\" 2>/dev/null || true; " +
+                "if [ -n \"\$O_DB\" ] && [ \"\$O_DB\" -gt 0 ] 2>/dev/null; then echo \"\$O_DB\" > /proc/sys/vm/dirty_bytes 2>/dev/null || true; elif [ -n \"\$O_DR\" ]; then echo 0 > /proc/sys/vm/dirty_bytes 2>/dev/null || true; echo \"\$O_DR\" > /proc/sys/vm/dirty_ratio 2>/dev/null || true; fi; " +
+                "if [ -n \"\$O_DBB\" ] && [ \"\$O_DBB\" -gt 0 ] 2>/dev/null; then echo \"\$O_DBB\" > /proc/sys/vm/dirty_background_bytes 2>/dev/null || true; elif [ -n \"\$O_DBR\" ]; then echo 0 > /proc/sys/vm/dirty_background_bytes 2>/dev/null || true; echo \"\$O_DBR\" > /proc/sys/vm/dirty_background_ratio 2>/dev/null || true; fi; " +
+                "[ -n \"\$O_DE\" ] && echo \"\$O_DE\" > /proc/sys/vm/dirty_expire_centisecs 2>/dev/null || true; " +
+                "[ -n \"\$O_DW\" ] && echo \"\$O_DW\" > /proc/sys/vm/dirty_writeback_centisecs 2>/dev/null || true; " +
+                "rm -f \"\$VM_ORIG_FILE\" 2>/dev/null || true; fi"
+            )
+        }
+        runAsRootForChecking(cmds)
+    }
+
     suspend fun setChargingState(suspend: Boolean): String {
         if (!isRooted) return "Error: Device is not rooted"
 

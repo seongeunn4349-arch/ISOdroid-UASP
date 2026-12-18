@@ -77,6 +77,7 @@ fun SettingsScreen(
     val usbTransportMode by settingsRepository.usbTransportModeFlow.collectAsState(initial = SettingsRepository.TRANSPORT_BOT)
     val uaspBufferedIo by settingsRepository.uaspBufferedIoFlow.collectAsState(initial = true)
     val uaspWriteCache by settingsRepository.uaspWriteCacheFlow.collectAsState(initial = true)
+    val ramWriteCache by settingsRepository.ramWriteCacheFlow.collectAsState(initial = false)
     // Observe the charging suspension state from the root manager
     val isChargingSuspended by rootManager.isChargingSuspendedFlow.collectAsState()
     // False on kernels without a known charging-control node.
@@ -200,6 +201,26 @@ fun SettingsScreen(
                         checked = uaspWriteCache,
                         onCheckedChange = { enabled ->
                             coroutineScope.launch { settingsRepository.setUaspWriteCache(enabled) }
+                        }
+                    )
+                }
+            )
+            Divider()
+            PreferenceRow(
+                icon = Icons.Default.Storage,
+                title = "RAM write-back cache",
+                summary = if (ramWriteCache) "Enabled · high-speed RAM cache (auto-sync on eject/off)"
+                else "Disabled · default Android VM cache",
+                trailing = {
+                    Switch(
+                        checked = ramWriteCache,
+                        onCheckedChange = { enabled ->
+                            coroutineScope.launch {
+                                settingsRepository.setRamWriteCache(enabled)
+                                if (isAppEnabled) {
+                                    rootManager.setRamWriteCacheLive(enabled)
+                                }
+                            }
                         }
                     )
                 }

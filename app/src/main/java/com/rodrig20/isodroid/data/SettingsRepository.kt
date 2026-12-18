@@ -47,6 +47,7 @@ class SettingsRepository(private val context: Context) {
         private val USB_TRANSPORT_KEY = stringPreferencesKey("usb_transport_mode")
         private val UASP_BUFFERED_IO_KEY = booleanPreferencesKey("uasp_buffered_io")
         private val UASP_WRITE_CACHE_KEY = booleanPreferencesKey("uasp_write_cache")
+        private val RAM_WRITE_CACHE_KEY = booleanPreferencesKey("ram_write_cache")
 
         const val TRANSPORT_BOT = "bot"
         const val TRANSPORT_UASP = "uasp"
@@ -173,6 +174,15 @@ class SettingsRepository(private val context: Context) {
     suspend fun setUaspWriteCache(enabled: Boolean) {
         context.settingsDataStore.edit { settings ->
             settings[UASP_WRITE_CACHE_KEY] = enabled
+        }
+    }
+
+    val ramWriteCacheFlow: Flow<Boolean> = context.settingsDataStore.data
+        .map { preferences -> preferences[RAM_WRITE_CACHE_KEY] ?: false }
+
+    suspend fun setRamWriteCache(enabled: Boolean) {
+        context.settingsDataStore.edit { settings ->
+            settings[RAM_WRITE_CACHE_KEY] = enabled
         }
     }
 

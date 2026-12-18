@@ -11,6 +11,7 @@ USB_MANUFACTURER=$2
 USB_PRODUCT=$3
 USB_SERIAL=$4
 TRANSPORT_MODE=${5:-bot}
+RAM_WRITE_CACHE=${6:-0}
 
 gadget_locate || exit 1
 
@@ -133,23 +134,25 @@ else
 fi
 
 
-# Enable aggressive RAM write-back cache while USB gadget is active
-VM_ORIG_FILE="/data/local/tmp/.isodroid_orig_vm_dirty"
-if [ ! -f "$VM_ORIG_FILE" ]; then
-    O_DB=$(cat /proc/sys/vm/dirty_bytes 2>/dev/null || echo 0)
-    O_DBB=$(cat /proc/sys/vm/dirty_background_bytes 2>/dev/null || echo 0)
-    O_DR=$(cat /proc/sys/vm/dirty_ratio 2>/dev/null || echo 20)
-    O_DBR=$(cat /proc/sys/vm/dirty_background_ratio 2>/dev/null || echo 5)
-    O_DE=$(cat /proc/sys/vm/dirty_expire_centisecs 2>/dev/null || echo 3000)
-    O_DW=$(cat /proc/sys/vm/dirty_writeback_centisecs 2>/dev/null || echo 500)
-    printf '%s %s %s %s %s %s\n' "$O_DB" "$O_DBB" "$O_DR" "$O_DBR" "$O_DE" "$O_DW" > "$VM_ORIG_FILE" 2>/dev/null || true
+# Enable aggressive RAM write-back cache only when user toggled it ON in Settings
+if [ "$RAM_WRITE_CACHE" = "1" ]; then
+    VM_ORIG_FILE="/data/local/tmp/.isodroid_orig_vm_dirty"
+    if [ ! -f "$VM_ORIG_FILE" ]; then
+        O_DB=$(cat /proc/sys/vm/dirty_bytes 2>/dev/null || echo 0)
+        O_DBB=$(cat /proc/sys/vm/dirty_background_bytes 2>/dev/null || echo 0)
+        O_DR=$(cat /proc/sys/vm/dirty_ratio 2>/dev/null || echo 20)
+        O_DBR=$(cat /proc/sys/vm/dirty_background_ratio 2>/dev/null || echo 5)
+        O_DE=$(cat /proc/sys/vm/dirty_expire_centisecs 2>/dev/null || echo 3000)
+        O_DW=$(cat /proc/sys/vm/dirty_writeback_centisecs 2>/dev/null || echo 500)
+        printf '%s %s %s %s %s %s\n' "$O_DB" "$O_DBB" "$O_DR" "$O_DBR" "$O_DE" "$O_DW" > "$VM_ORIG_FILE" 2>/dev/null || true
+    fi
+    echo 0 > /proc/sys/vm/dirty_bytes 2>/dev/null || true
+    echo 0 > /proc/sys/vm/dirty_background_bytes 2>/dev/null || true
+    echo 60 > /proc/sys/vm/dirty_ratio 2>/dev/null || true
+    echo 40 > /proc/sys/vm/dirty_background_ratio 2>/dev/null || true
+    echo 3000 > /proc/sys/vm/dirty_expire_centisecs 2>/dev/null || true
+    echo 500 > /proc/sys/vm/dirty_writeback_centisecs 2>/dev/null || true
 fi
-echo 0 > /proc/sys/vm/dirty_bytes 2>/dev/null || true
-echo 0 > /proc/sys/vm/dirty_background_bytes 2>/dev/null || true
-echo 60 > /proc/sys/vm/dirty_ratio 2>/dev/null || true
-echo 40 > /proc/sys/vm/dirty_background_ratio 2>/dev/null || true
-echo 3000 > /proc/sys/vm/dirty_expire_centisecs 2>/dev/null || true
-echo 500 > /proc/sys/vm/dirty_writeback_centisecs 2>/dev/null || true
 
 if ! bind_gadget; then
     echo "Error: Could not bind USB controller (toggle off and retry)"
