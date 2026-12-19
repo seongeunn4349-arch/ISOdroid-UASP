@@ -45,30 +45,29 @@ if [ -d "$CONFIG_ROOT/usb_gadget/g2" ]; then
     rmdir "$CONFIG_ROOT/usb_gadget/g2/functions" "$CONFIG_ROOT/usb_gadget/g2/configs/b.1" "$CONFIG_ROOT/usb_gadget/g2/configs" "$CONFIG_ROOT/usb_gadget/g2/strings/0x409" "$CONFIG_ROOT/usb_gadget/g2/strings" "$CONFIG_ROOT/usb_gadget/g2" 2>/dev/null || true
 fi
 
-# Clear all gadget links cleanly before handing back to Android init
+# Clear stale links before restoring Android's standard ConfigFS functions.
 for l in "$CONFIG_PATH"/*; do
     [ -L "$l" ] && rm -f "$l" 2>/dev/null || true
 done
 
+# Re-link all standard Android USB functions (mtp, ptp, rndis, acm, ffs.adb, etc.)
+# so Samsung CONFIG_USB_CONFIGFS_UEVENT (gi->linked_func) and AOSP init can freely
+# switch to File Transfer (MTP) / PTP / RNDIS / ADB without needing a reboot.
+for fn_dir in "$G_DIR/functions"/mtp* "$G_DIR/functions"/ptp* "$G_DIR/functions"/rndis* "$G_DIR/functions"/acm* "$G_DIR/functions"/midi* "$G_DIR/functions"/accessory* "$G_DIR/functions/ffs.adb"; do
+    if [ -d "$fn_dir" ]; then
+        fn_name=$(basename "$fn_dir")
+        ln -s "$fn_dir" "$CONFIG_PATH/$fn_name" 2>/dev/null || true
+    fi
+done
+
 RESTORE_CFG=$(getprop persist.sys.usb.config 2>/dev/null | tr -d '[:space:]')
 if [ -z "$RESTORE_CFG" ] || [ "$RESTORE_CFG" = "none" ] || [ "$RESTORE_CFG" = "uas_test" ]; then
-    RESTORE_CFG="adb"
+    RESTORE_CFG="mtp,adb"
 fi
 
-# Re-link functions matching Samsung/AOSP configfs naming before binding UDC
-MTP_FUNC=$(ls -1d "$G_DIR/functions"/mtp* 2>/dev/null | head -n1)
-ADB_FUNC="$G_DIR/functions/ffs.adb"
-case "$RESTORE_CFG" in
-    *mtp*)
-        [ -n "$MTP_FUNC" ] && [ -d "$MTP_FUNC" ] && ln -s "$MTP_FUNC" "$CONFIG_PATH/$(basename "$MTP_FUNC")" 2>/dev/null || true
-        ;;
-esac
-case "$RESTORE_CFG" in
-    *adb*)
-        [ -d "$ADB_FUNC" ] && ln -s "$ADB_FUNC" "$CONFIG_PATH/ffs.adb" 2>/dev/null || true
-        ;;
-esac
-
+# Bounce sys.usb.config through none so init re-applies functions_store cleanly
+setprop sys.usb.config none 2>/dev/null || true
+sleep 1
 setprop sys.usb.config "$RESTORE_CFG" 2>/dev/null || true
 sleep 1
 
