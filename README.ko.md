@@ -1,9 +1,9 @@
 > [English](README.md) | **한국어**
 
-# ISOdroid UASP + BOT (Stable) — 듀얼 모드 USB Mass Storage / UASP 앱 및 커널 패치 가이드
+# ISOdroid UASP + BOT (Beta) — 듀얼 모드 USB Mass Storage / UASP 앱 및 커널 패치 가이드
 
 > [!NOTE]
-> **안정 버전 (`v1.1.0` Stable)**: Galaxy S9 (`starlte`, Linux 4.9 `#45`, Android 17 / API 37) 실기기에서 **6종 포맷 전수 테스트**, **BOT/UASP 양쪽 최대 16 LUN 동시 마운트**, Windows 빠른 포맷, ADB 자동 복구까지 스토리지 경고 0건으로 검증 완료되었습니다. 커널 패치 적용 전 기존 `boot.img` 백업을 권장합니다.
+> **베타 버전 (`v1.1.0-beta`)**: **Galaxy S9 (`starlte`, Linux 4.9 `#45`) 전용 커널([`S9-AOSP-UASP-Kernel`](https://github.com/seongeunn4349-arch/S9-AOSP-UASP-Kernel))은 Stable로 유지**되지만, **범용 앱 및 커널 패치 가이드 저장소는 Beta로 전환**되었습니다. 타 기기/타 SoC 또는 Linux 4.19+ 커널에서는 벤더 DWC3 글루 차이로 UASP 모드가 정상 동작하지 않거나 추가 패치가 필요할 수 있습니다(BOT 모드는 대부분 정상 동작). 커널 패치 적용 전 반드시 기존 `boot.img`를 백업하세요.
 
 [rodrig20/ISOdroid](https://github.com/rodrig20/ISOdroid)를 기반으로, 기존 **BOT (`f_mass_storage`)** 뿐만 아니라 **UASP (`f_tcm` / USB Attached SCSI Protocol)**까지 완벽하게 지원하는 듀얼 모드 Android 앱과 **Linux 커널 UASP 활성화/패치 가이드**입니다.
 
